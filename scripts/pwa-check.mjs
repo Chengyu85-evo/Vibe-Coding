@@ -1,9 +1,7 @@
 import { chromium } from "playwright";
 import { preview } from "vite";
 
-const server = await preview({
-  preview: { host: "127.0.0.1", port: 0 }
-});
+const server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
 const address = server.httpServer.address();
 const baseUrl = `http://127.0.0.1:${address.port}/`;
 
@@ -37,23 +35,18 @@ try {
     );
 
     await page.goto(baseUrl, { waitUntil: "networkidle" });
-    await page.getByRole("button", { name: /安装豆记/ }).click();
-    const installSheetVisible = await page
-      .getByRole("heading", { name: "把豆记装进手机" })
-      .isVisible();
-    await page.getByRole("button", { name: "关闭安装说明" }).click();
-
     const layout = await page.evaluate(() => ({
       viewportWidth: window.innerWidth,
       contentWidth: document.documentElement.scrollWidth,
       manifestHref: document.querySelector('link[rel="manifest"]')?.getAttribute("href"),
-      appleTouchIcon: document.querySelector('link[rel="apple-touch-icon"]')?.getAttribute("href")
+      appleTouchIcon: document.querySelector('link[rel="apple-touch-icon"]')?.getAttribute("href"),
+      fakeRecordCount: document.querySelectorAll("[data-record-id]").length
     }));
-    findings.viewports.push({ ...viewport, ...layout, installSheetVisible });
+    findings.viewports.push({ ...viewport, ...layout });
 
     if (viewport.width === 375) {
       findings.manifest = await page.evaluate(async () => {
-        const response = await fetch("/manifest.webmanifest?v=1");
+        const response = await fetch("/manifest.webmanifest?v=2");
         const manifest = await response.json();
         return {
           status: response.status,
@@ -82,7 +75,7 @@ try {
       await page.reload({ waitUntil: "domcontentloaded" });
       findings.offline = {
         title: await page.title(),
-        heading: await page.locator("h1").innerText(),
+        heading: await page.locator("h1").first().innerText(),
         controlled: await page.evaluate(() => Boolean(navigator.serviceWorker.controller))
       };
       await context.setOffline(false);
@@ -100,16 +93,17 @@ console.log(JSON.stringify(findings, null, 2));
 const hasOverflow = findings.viewports.some(
   (viewport) => viewport.contentWidth > viewport.viewportWidth
 );
-const invalidSheet = findings.viewports.some((viewport) => !viewport.installSheetVisible);
+const hasFakeRecords = findings.viewports.some((viewport) => viewport.fakeRecordCount > 0);
 const invalidManifest =
   findings.manifest?.status !== 200 ||
   findings.manifest?.display !== "standalone" ||
+  !findings.manifest?.startUrl.includes("v=2") ||
   findings.manifest?.icons.length < 2;
 
 if (
   findings.console.length ||
   hasOverflow ||
-  invalidSheet ||
+  hasFakeRecords ||
   invalidManifest ||
   !findings.serviceWorker?.controlled ||
   findings.offline?.title !== "豆记 · 咖啡日历"
