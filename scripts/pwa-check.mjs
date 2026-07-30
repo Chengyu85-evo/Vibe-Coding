@@ -48,7 +48,7 @@ try {
 
     if (viewport.width === 375) {
       findings.manifest = await page.evaluate(async () => {
-        const response = await fetch("/manifest.webmanifest?v=7");
+        const response = await fetch("/manifest.webmanifest?v=8");
         const manifest = await response.json();
         return {
           status: response.status,
