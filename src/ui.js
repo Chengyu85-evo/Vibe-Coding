@@ -34,7 +34,7 @@ export function icon(name, size = 24) {
     chart: '<path d="M4 19V9M10 19V5M16 19v-7M22 19H2"/>',
     camera: '<path d="M14.5 4 16 7h3a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2h3l1.5-3z"/><circle cx="12" cy="13" r="4"/>',
     gallery: '<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="9" r="2"/><path d="m5 17 4-4 3 3 2-2 5 5"/>',
-    switchCamera: '<path d="M14.5 6 16 9h3a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3l1.5-3z"/><circle cx="12" cy="14" r="3"/><path d="M6 5H3l2-2M18 3h3l-2 2"/>',
+    switchCamera: '<path d="M20 11A8 8 0 0 0 5.1 7L3 10"/><path d="M3 4v6h6"/><path d="M4 13a8 8 0 0 0 14.9 4L21 14"/><path d="M21 20v-6h-6"/>',
     close: '<path d="m6 6 12 12M18 6 6 18"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
     bean: '<path d="M18.7 5.3c3.5 3.5 1.9 9.6-2.4 13.2-4.3 3.6-9.2 2.7-11.6.2C1.4 15.4 3 9.3 7.3 5.7c4.3-3.6 9.1-2.7 11.4-.4z"/><path d="M17.2 6.8c-4.8.5-4.1 7.1-10.4 10.4"/>',
