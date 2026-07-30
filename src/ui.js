@@ -26,6 +26,21 @@ function escapeHtml(value = "") {
     .replaceAll("'", "&#039;");
 }
 
+function renderStickerMedia(image, outlineMask, alt) {
+  return `
+    ${
+      outlineMask
+        ? `<span
+            class="sticker-contour"
+            aria-hidden="true"
+            style="--sticker-mask: url('${escapeHtml(outlineMask)}')"
+          ></span>`
+        : ""
+    }
+    <img src="${escapeHtml(image)}" alt="${escapeHtml(alt)}" />
+  `;
+}
+
 export function icon(name, size = 24) {
   const paths = {
     chevronLeft: '<path d="m15 18-6-6 6-6"/>',
@@ -37,6 +52,7 @@ export function icon(name, size = 24) {
     switchCamera: '<path d="M20 11A8 8 0 0 0 5.1 7L3 10"/><path d="M3 4v6h6"/><path d="M4 13a8 8 0 0 0 14.9 4L21 14"/><path d="M21 20v-6h-6"/>',
     close: '<path d="m6 6 12 12M18 6 6 18"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
+    trash: '<path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13M10 11v5M14 11v5"/>',
     bean: '<path d="M18.7 5.3c3.5 3.5 1.9 9.6-2.4 13.2-4.3 3.6-9.2 2.7-11.6.2C1.4 15.4 3 9.3 7.3 5.7c4.3-3.6 9.1-2.7 11.4-.4z"/><path d="M17.2 6.8c-4.8.5-4.1 7.1-10.4 10.4"/>',
     dice: '<path d="M5 3h10l4 4v10l-4 4H5l-4-4V7z"/><circle cx="6.5" cy="8" r="1"/><circle cx="13.5" cy="8" r="1"/><circle cx="10" cy="12" r="1"/><circle cx="6.5" cy="16" r="1"/><circle cx="13.5" cy="16" r="1"/>'
   };
@@ -106,7 +122,18 @@ function renderCalendar(state, now) {
       </div>
       <div class="weekday-row" aria-hidden="true">${WEEKDAYS.map((day) => `<span>${day}</span>`).join("")}</div>
       <div class="calendar-grid">
-        ${days.map((day) => renderCalendarDay(day, recordsByDay.get(day) || [], isCurrentMonth && day === now.getDate(), month)).join("")}
+        ${days
+          .map((day) =>
+            renderCalendarDay(
+              day,
+              recordsByDay.get(day) || [],
+              isCurrentMonth && day === now.getDate(),
+              year,
+              month,
+              now
+            )
+          )
+          .join("")}
       </div>
     </section>
 
@@ -126,23 +153,43 @@ function renderCalendar(state, now) {
   `;
 }
 
-function renderCalendarDay(day, records, isToday, month) {
+function renderCalendarDay(day, records, isToday, year, month, now) {
   if (!day) return '<span class="calendar-day is-empty"></span>';
   const record = records[0];
+  const dayDate = new Date(year, month, day);
+  const todayDate = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const isFuture = dayDate > todayDate;
+  const canOpenRecord = Boolean(record) && !isFuture;
+  const canAddRecord = !record && !isFuture;
+  const dateKey = `${year}-${String(month + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+  const dayState = isFuture
+    ? "，尚未到来"
+    : record
+      ? `，${escapeHtml(record.type)}`
+      : "，无记录，点击补记";
+
   return `
     <button
-      class="calendar-day ${record ? "has-coffee" : ""} ${isToday ? "is-today" : ""}"
+      class="calendar-day ${record ? "has-coffee" : ""} ${isToday ? "is-today" : ""} ${isFuture ? "is-future" : ""}"
       type="button"
-      ${record ? `data-record-id="${escapeHtml(record.id)}"` : "disabled"}
-      aria-label="${month + 1}月${day}日${record ? `，${escapeHtml(record.type)}` : "，无记录"}"
+      ${
+        canOpenRecord
+          ? `data-record-id="${escapeHtml(record.id)}"`
+          : canAddRecord
+            ? `data-action="start-record-date" data-record-date="${dateKey}"`
+            : "disabled"
+      }
+      aria-label="${month + 1}月${day}日${dayState}${records.length > 1 ? `，共${records.length}杯` : ""}"
     >
       <span class="day-number">${day}</span>
       ${
         record
           ? `<span class="cup-dot tone-${record.tone || "orange"}"><img src="${escapeHtml(record.image)}" alt="" /></span>`
+          : isToday
+            ? `<span class="cup-dot cup-empty" aria-hidden="true">${icon("plus", 14)}</span>`
           : ""
       }
-      ${records.length > 1 ? `<span class="record-count">+${records.length - 1}</span>` : ""}
+      ${records.length > 1 ? `<span class="record-count" aria-hidden="true">${records.length}</span>` : ""}
     </button>
   `;
 }
@@ -151,8 +198,8 @@ function renderRecordCard(record) {
   const meta = [record.brand, record.status, record.time].filter(Boolean).join(" · ");
   return `
     <button class="record-card" type="button" data-record-id="${escapeHtml(record.id)}">
-      <span class="record-photo tone-${record.tone || "orange"} outline-${record.outlineStyle || "clean"}">
-        <img src="${escapeHtml(record.image)}" alt="${escapeHtml(record.type)}" />
+      <span class="record-photo tone-${record.tone || "orange"} outline-${record.outlineStyle || "clean"} ${record.outlineMask ? "has-sticker-contour" : ""}">
+        ${renderStickerMedia(record.image, record.outlineMask, record.type)}
       </span>
       <span class="record-main">
         <strong>${escapeHtml(record.type)}</strong>
@@ -234,7 +281,7 @@ function renderNav(view) {
         ${icon("calendar", 25)}<span>日历</span>
       </button>
       <button class="capture-fab" data-action="start-record" type="button" aria-label="记录一杯咖啡">
-        ${icon("camera", 25)}<span>记一杯</span>
+        ${icon("camera", 29)}<span>记一杯</span>
       </button>
       <button class="${view === "insights" ? "is-active" : ""}" data-view="insights" type="button">
         ${icon("chart", 25)}<span>回顾</span>
@@ -246,17 +293,28 @@ function renderNav(view) {
 function renderModal(state) {
   if (!state.modal) return "";
   if (state.modal === "capture") {
-    return renderCapture(state.cameraStatus, state.cameraFacingMode || "environment");
+    return renderCapture(
+      state.cameraStatus,
+      state.cameraFacingMode || "environment",
+      state.pendingRecordDate
+    );
   }
   if (state.modal === "processing") return renderProcessing(state);
   if (state.modal === "review") return renderReview(state);
-  if (state.modal === "detail") return renderDetail(state.selectedRecord);
+  if (state.modal === "detail") return renderDetail(state.selectedRecords || []);
   return "";
 }
 
-function renderCapture(cameraStatus, cameraFacingMode) {
+function renderCapture(cameraStatus, cameraFacingMode, recordDate) {
   const isFront = cameraFacingMode === "user";
   const isRequesting = cameraStatus === "requesting";
+  const today = new Date();
+  const todayKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+  const isBackfill = recordDate && recordDate !== todayKey;
+  const [, recordMonth, recordDay] = (recordDate || todayKey).split("-");
+  const captureTitle = isBackfill
+    ? `补记 ${Number(recordMonth)}月${Number(recordDay)}日`
+    : "记录新咖啡";
   const fallbackCopy = isRequesting
     ? `正在${isFront ? "切换到前置" : "连接后置"}摄像头…`
     : "相机暂不可用，也可以从相册选择";
@@ -265,7 +323,7 @@ function renderCapture(cameraStatus, cameraFacingMode) {
     <section class="modal-screen camera-screen" role="dialog" aria-modal="true" aria-labelledby="capture-title">
       <header class="camera-top">
         <button class="camera-close" data-action="close-modal" type="button" aria-label="关闭">${icon("close", 30)}</button>
-        <div><h1 id="capture-title">记录新咖啡</h1><p>让杯子完整出现在框内</p></div>
+        <div><h1 id="capture-title">${captureTitle}</h1><p>让杯子完整出现在框内</p></div>
       </header>
       <div class="camera-stage ${cameraStatus === "ready" ? "is-live" : ""} ${isFront ? "is-front" : ""}">
         <video id="camera-preview" autoplay playsinline muted aria-label="相机实时画面"></video>
@@ -310,16 +368,25 @@ function renderProcessing(state) {
 
 function renderReview(state) {
   const draft = state.draft;
+  const [, recordMonth, recordDay] = draft.recordDate.split("-");
+  const today = new Date();
+  const todayKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+  const reviewTitle =
+    draft.recordDate === todayKey
+      ? "确认这一杯"
+      : `补记 ${Number(recordMonth)}月${Number(recordDay)}日`;
   return `
     <section class="modal-screen record-review-screen" role="dialog" aria-modal="true" aria-labelledby="record-review-title">
       <header class="record-review-top">
         <button class="icon-button" data-action="close-modal" type="button" aria-label="取消记录">${icon("close", 25)}</button>
-        <h1 id="record-review-title">确认这一杯</h1>
+        <h1 id="record-review-title">${reviewTitle}</h1>
       </header>
       <div class="record-review-content">
         <section class="cutout-card">
           <button class="outline-button" data-action="change-outline" type="button">${icon("dice", 18)} 换描边</button>
-          <div class="cutout-subject outline-${draft.outlineStyle}"><img src="${escapeHtml(draft.image)}" alt="咖啡主体" /></div>
+          <div class="cutout-subject outline-${draft.outlineStyle} ${draft.outlineMask ? "has-sticker-contour" : ""}">
+            ${renderStickerMedia(draft.image, draft.outlineMask, "咖啡主体")}
+          </div>
         </section>
         <section class="tag-editor">
           ${GROUPS.map((group) => renderTagGroup(group, draft.selections[group.key])).join("")}
@@ -375,21 +442,53 @@ function renderCustomTags(state) {
   `;
 }
 
-function renderDetail(record) {
-  if (!record) return "";
-  const meta = [record.brand, record.status, record.time].filter(Boolean).join(" · ");
+function renderDetail(records) {
+  if (!records.length) return "";
+  const dateLabel = records[0].date.replaceAll("-", ".");
+
   return `
     <div class="sheet-backdrop" data-action="close-modal"></div>
-    <section class="detail-sheet" role="dialog" aria-modal="true" aria-labelledby="detail-title">
-      <span class="sheet-handle"></span>
+    <section class="detail-sheet" role="dialog" aria-modal="true" aria-label="${escapeHtml(dateLabel)}的咖啡记录">
       <button class="sheet-close" data-action="close-modal" type="button" aria-label="关闭">${icon("close", 21)}</button>
-      <div class="detail-visual tone-${record.tone || "orange"} outline-${record.outlineStyle || "clean"}">
-        <img src="${escapeHtml(record.image)}" alt="${escapeHtml(record.type)}" />
+      <div class="detail-carousel" ${records.length > 1 ? 'aria-label="左右滑动查看同日记录"' : ""}>
+        ${records
+          .map((record, index) => {
+            const meta = [record.brand, record.status, record.time].filter(Boolean).join(" · ");
+            return `
+              <article class="detail-slide" data-detail-record-id="${escapeHtml(record.id)}" aria-label="第${index + 1}杯，共${records.length}杯">
+                <div class="detail-visual tone-${record.tone || "orange"} outline-${record.outlineStyle || "clean"} ${record.outlineMask ? "has-sticker-contour" : ""}">
+                  ${renderStickerMedia(record.image, record.outlineMask, record.type)}
+                </div>
+                <small>${record.date.replaceAll("-", ".")}</small>
+                <h1>${escapeHtml(record.type)}</h1>
+                <p>${escapeHtml(meta)}</p>
+                <div class="detail-tags">${record.tags.map((tag) => `<span># ${escapeHtml(tag)}</span>`).join("")}</div>
+              </article>
+            `;
+          })
+          .join("")}
       </div>
-      <small>${record.date.replaceAll("-", ".")}</small>
-      <h1 id="detail-title">${escapeHtml(record.type)}</h1>
-      <p>${escapeHtml(meta)}</p>
-      <div class="detail-tags">${record.tags.map((tag) => `<span># ${escapeHtml(tag)}</span>`).join("")}</div>
+      ${
+        records.length > 1
+          ? `<div class="detail-swipe-hint" aria-hidden="true">
+              ${records.map((_, index) => `<i class="${index === 0 ? "is-active" : ""}"></i>`).join("")}<span>左右滑动</span>
+            </div>`
+          : ""
+      }
+      <div class="detail-actions">
+        <button
+          class="detail-add"
+          data-action="start-record-date"
+          data-record-date="${escapeHtml(records[0].date)}"
+          type="button"
+        >${icon("plus", 17)} 补记一杯</button>
+        <button
+          class="detail-delete"
+          data-action="delete-record"
+          data-delete-record-id="${escapeHtml(records[0].id)}"
+          type="button"
+        >${icon("trash", 17)} 删除</button>
+      </div>
     </section>
   `;
 }

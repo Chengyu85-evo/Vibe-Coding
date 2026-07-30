@@ -6,7 +6,8 @@ import {
   suggestTags,
   toDateKey
 } from "./calendar.js";
-import { loadRecords, persistRecord } from "./records.js";
+import { makeCleanForegroundWithReference } from "./foreground.js";
+import { deletePersistedRecord, loadRecords, persistRecord } from "./records.js";
 import { OUTLINE_STYLES, renderApp } from "./ui.js";
 
 const app = document.querySelector("#app");
@@ -19,6 +20,8 @@ const state = {
   records: [],
   modal: null,
   selectedRecord: null,
+  selectedRecords: [],
+  pendingRecordDate: null,
   draft: null,
   processingProgress: 0,
   processingLabel: "正在准备照片…",
@@ -42,7 +45,10 @@ function bindEvents() {
   });
 
   app.querySelectorAll('[data-action="start-record"]').forEach((button) => {
-    button.addEventListener("click", startRecord);
+    button.addEventListener("click", () => startRecord());
+  });
+  app.querySelectorAll('[data-action="start-record-date"]').forEach((button) => {
+    button.addEventListener("click", () => startRecord(button.dataset.recordDate));
   });
   app.querySelector('[data-action="previous-month"]')?.addEventListener("click", () => changeMonth(-1));
   app.querySelector('[data-action="next-month"]')?.addEventListener("click", () => changeMonth(1));
@@ -51,6 +57,9 @@ function bindEvents() {
   });
   app.querySelectorAll('[data-action="close-modal"]').forEach((button) => {
     button.addEventListener("click", closeModal);
+  });
+  app.querySelector(".detail-carousel")?.addEventListener("scroll", updateDetailPagination, {
+    passive: true
   });
   app.querySelector('[data-action="capture-photo"]')?.addEventListener("click", capturePhoto);
   app.querySelector('[data-action="select-photo"]')?.addEventListener("click", () => {
@@ -74,10 +83,27 @@ function bindEvents() {
     button.addEventListener("click", () => removeCustomTag(button.dataset.customTag));
   });
   app.querySelector('[data-action="save-record"]')?.addEventListener("click", saveRecord);
+  app.querySelector('[data-action="delete-record"]')?.addEventListener("click", (event) => {
+    deleteRecord(event.currentTarget.dataset.deleteRecordId);
+  });
 }
 
-async function startRecord() {
+function updateDetailPagination(event) {
+  const carousel = event.currentTarget;
+  const activeIndex = Math.round(carousel.scrollLeft / Math.max(1, carousel.clientWidth));
+  app.querySelectorAll(".detail-swipe-hint i").forEach((dot, index) => {
+    dot.classList.toggle("is-active", index === activeIndex);
+  });
+  const activeSlide = carousel.querySelectorAll(".detail-slide")[activeIndex];
+  const deleteButton = app.querySelector('[data-action="delete-record"]');
+  if (activeSlide && deleteButton) {
+    deleteButton.dataset.deleteRecordId = activeSlide.dataset.detailRecordId;
+  }
+}
+
+async function startRecord(recordDate = toDateKey(new Date())) {
   stopCamera();
+  state.pendingRecordDate = recordDate;
   state.modal = "capture";
   state.draft = null;
   state.cameraFacingMode = "environment";
@@ -177,6 +203,8 @@ function closeModal(event) {
     stopCamera();
     state.modal = null;
     state.selectedRecord = null;
+    state.selectedRecords = [];
+    state.pendingRecordDate = null;
     state.addingCustomTag = false;
     render();
   }
@@ -193,8 +221,37 @@ function changeMonth(delta) {
 
 function showRecord(id) {
   state.selectedRecord = state.records.find((record) => record.id === id) || null;
+  state.selectedRecords = state.selectedRecord
+    ? [
+        state.selectedRecord,
+        ...state.records.filter(
+          (record) => record.date === state.selectedRecord.date && record.id !== state.selectedRecord.id
+        )
+      ]
+    : [];
   state.modal = state.selectedRecord ? "detail" : null;
   render();
+}
+
+async function deleteRecord(recordId) {
+  const record = state.records.find((item) => item.id === recordId);
+  if (!record) return;
+  if (!window.confirm(`删除 ${record.date.replaceAll("-", ".")} 的这杯${record.type}？`)) return;
+
+  const remainingRecords = state.records.filter((item) => item.id !== recordId);
+  try {
+    await deletePersistedRecord(recordId, remainingRecords);
+  } catch {
+    showToast("这杯暂时没删除成功，请再试一次");
+    return;
+  }
+
+  state.records = remainingRecords;
+  state.selectedRecords = state.selectedRecords.filter((item) => item.id !== recordId);
+  state.selectedRecord = state.selectedRecords[0] || null;
+  state.modal = state.selectedRecords.length ? "detail" : null;
+  render();
+  showToast("这杯已经从日历中删除");
 }
 
 async function processFile(file) {
@@ -217,7 +274,8 @@ async function processFile(file) {
     selections: suggestTags(file.name, capturedAt),
     customTags: [],
     outlineStyle: "cream-purple",
-    capturedAt
+    capturedAt,
+    recordDate: state.pendingRecordDate || toDateKey(capturedAt)
   };
   state.modal = "processing";
   state.processingProgress = 0;
@@ -229,9 +287,9 @@ async function processFile(file) {
     state.processingLabel = "正在识别咖啡主体…";
     render();
     const result = await removeBackground(file, {
-      model: "isnet_quint8",
+      model: "isnet_fp16",
       device: "cpu",
-      output: { format: "image/png", quality: 1, type: "foreground" },
+      output: { format: "image/png", quality: 1 },
       progress: (_key, current, total) => {
         if (!total || state.modal !== "processing") return;
         state.processingProgress = Math.min(96, Math.max(2, (current / total) * 96));
@@ -239,38 +297,28 @@ async function processFile(file) {
         if (progress) progress.style.width = `${state.processingProgress}%`;
       }
     });
-    state.draft.image = await makeThumbnail(result);
+    state.processingLabel = "正在清理背景碎片…";
+    render();
+    const cleanedForeground = await makeCleanForegroundWithReference(result, file);
+    state.draft.image = cleanedForeground.image;
+    state.draft.outlineMask = cleanedForeground.outlineMask;
   } catch {
-    state.draft.image = await makeThumbnail(file);
-    state.draft.outlineStyle = "clean";
-    state.draft.backgroundRemovalFailed = true;
+    state.draft = null;
+    state.modal = "capture";
+    state.cameraStatus = "fallback";
   } finally {
     URL.revokeObjectURL(sourceUrl);
+  }
+
+  if (!state.draft) {
+    render();
+    showToast("没有识别出完整的咖啡，请重拍或从相册换一张");
+    return;
   }
 
   state.processingProgress = 100;
   state.modal = "review";
   render();
-  if (state.draft.backgroundRemovalFailed) {
-    showToast("自动抠图未完成，已保留原图供你继续记录");
-  }
-}
-
-async function makeThumbnail(blob) {
-  const image = new Image();
-  const url = URL.createObjectURL(blob);
-  image.src = url;
-  await image.decode();
-  const scale = Math.min(1, 960 / Math.max(image.width, image.height));
-  const canvas = document.createElement("canvas");
-  canvas.width = Math.max(1, Math.round(image.width * scale));
-  canvas.height = Math.max(1, Math.round(image.height * scale));
-  const context = canvas.getContext("2d");
-  context.imageSmoothingEnabled = true;
-  context.imageSmoothingQuality = "high";
-  context.drawImage(image, 0, 0, canvas.width, canvas.height);
-  URL.revokeObjectURL(url);
-  return canvas.toDataURL("image/webp", 0.84);
 }
 
 function selectTag(button) {
@@ -291,7 +339,10 @@ function changeOutline() {
   const alternatives = OUTLINE_STYLES.filter((style) => style !== current);
   state.draft.outlineStyle = alternatives[Math.floor(Math.random() * alternatives.length)];
   const subject = app.querySelector(".cutout-subject");
-  if (subject) subject.className = `cutout-subject outline-${state.draft.outlineStyle}`;
+  if (subject) {
+    OUTLINE_STYLES.forEach((style) => subject.classList.remove(`outline-${style}`));
+    subject.classList.add(`outline-${state.draft.outlineStyle}`);
+  }
 }
 
 function openCustomTag() {
@@ -325,9 +376,11 @@ async function saveRecord() {
 
   state.saving = true;
   const now = new Date();
+  const recordDate = state.draft.recordDate || toDateKey(now);
+  const [recordYear, recordMonth] = recordDate.split("-").map(Number);
   const record = {
     id: `record-${now.getTime()}-${crypto.randomUUID?.() || Math.random().toString(36).slice(2)}`,
-    date: toDateKey(now),
+    date: recordDate,
     time: new Intl.DateTimeFormat("zh-CN", {
       hour: "2-digit",
       minute: "2-digit",
@@ -338,6 +391,7 @@ async function saveRecord() {
     status,
     tags: [category, brand, status, ...state.draft.customTags].filter(Boolean),
     image: state.draft.image,
+    outlineMask: state.draft.outlineMask,
     tone: ["orange", "lime", "purple", "blue"][state.records.length % 4],
     outlineStyle: state.draft.outlineStyle,
     createdAt: now.getTime()
@@ -354,10 +408,11 @@ async function saveRecord() {
   }
 
   state.saving = false;
-  state.visibleDate = new Date(now.getFullYear(), now.getMonth(), 1);
+  state.visibleDate = new Date(recordYear, recordMonth - 1, 1);
   state.view = "calendar";
   state.modal = null;
   state.draft = null;
+  state.pendingRecordDate = null;
   render();
   celebrate();
 }
@@ -393,6 +448,6 @@ initialize();
 
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => {
-    navigator.serviceWorker.register("/sw.js?v=3").catch(() => {});
+    navigator.serviceWorker.register("/sw.js?v=7").catch(() => {});
   });
 }

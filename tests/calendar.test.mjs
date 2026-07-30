@@ -118,10 +118,12 @@ test("record migration removes every built-in sample while preserving real entri
     type: "拿铁",
     brand: "Manner",
     tags: ["拿铁", "Manner", "下午咖啡", "自定义"],
-    image: "data:image/webp;base64,real"
+    image: "data:image/webp;base64,real",
+    outlineMask: "data:image/png;base64,closed"
   });
   assert.equal(normalized.type, "拿铁");
   assert.equal(normalized.brand, "Manner");
   assert.equal(normalized.status, "下午茶小憩");
+  assert.equal(normalized.outlineMask, "data:image/png;base64,closed");
   assert.deepEqual(normalized.tags, ["拿铁", "Manner", "下午茶小憩", "自定义"]);
 });

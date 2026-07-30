@@ -58,6 +58,10 @@ export function normalizeRecord(record) {
       )
     ]),
     image: record.image,
+    outlineMask:
+      typeof record.outlineMask === "string" && record.outlineMask.startsWith("data:image/")
+        ? record.outlineMask
+        : "",
     tone: ["orange", "lime", "purple", "blue"].includes(record.tone) ? record.tone : "orange",
     outlineStyle: ["cream-purple", "yellow-pop", "double-brown", "clean"].includes(record.outlineStyle)
       ? record.outlineStyle
@@ -111,6 +115,15 @@ async function putIntoDatabase(database, record) {
   });
 }
 
+async function deleteFromDatabase(database, recordId) {
+  return new Promise((resolve, reject) => {
+    const transaction = database.transaction(STORE_NAME, "readwrite");
+    transaction.objectStore(STORE_NAME).delete(recordId);
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => reject(transaction.error);
+  });
+}
+
 export async function loadRecords() {
   const legacyRecords = readLegacyRecords();
   try {
@@ -145,4 +158,23 @@ export async function persistRecord(record, currentRecords) {
   }
 
   return normalized;
+}
+
+export async function deletePersistedRecord(recordId, remainingRecords) {
+  if (typeof recordId !== "string" || !recordId) throw new Error("Invalid record id");
+  const normalizedRecords = remainingRecords.map(normalizeRecord).filter(Boolean);
+
+  try {
+    const database = await openDatabase();
+    if (!database) {
+      saveFallback(normalizedRecords);
+      return;
+    }
+    await deleteFromDatabase(database, recordId);
+    database.close();
+    saveFallback(normalizedRecords);
+  } catch (error) {
+    saveFallback(normalizedRecords);
+    throw error;
+  }
 }
