@@ -11,6 +11,7 @@ import { OUTLINE_STYLES, renderApp } from "./ui.js";
 
 const app = document.querySelector("#app");
 let cameraStream = null;
+let cameraRequestVersion = 0;
 
 const state = {
   view: "calendar",
@@ -22,6 +23,7 @@ const state = {
   processingProgress: 0,
   processingLabel: "正在准备照片…",
   cameraStatus: "idle",
+  cameraFacingMode: "environment",
   addingCustomTag: false,
   saving: false
 };
@@ -51,8 +53,16 @@ function bindEvents() {
     button.addEventListener("click", closeModal);
   });
   app.querySelector('[data-action="capture-photo"]')?.addEventListener("click", capturePhoto);
-  app.querySelector("#camera-file-input")?.addEventListener("change", (event) => {
-    processFile(event.target.files?.[0]);
+  app.querySelector('[data-action="select-photo"]')?.addEventListener("click", () => {
+    app.querySelector("#camera-gallery-input")?.click();
+  });
+  app.querySelector('[data-action="flip-camera"]')?.addEventListener("click", flipCamera);
+  app.querySelectorAll("#camera-gallery-input, #camera-capture-input").forEach((input) => {
+    input.addEventListener("change", (event) => {
+      const [file] = event.target.files || [];
+      event.target.value = "";
+      processFile(file);
+    });
   });
   app.querySelectorAll("[data-tag-group]").forEach((button) => {
     button.addEventListener("click", () => selectTag(button));
@@ -70,9 +80,28 @@ async function startRecord() {
   stopCamera();
   state.modal = "capture";
   state.draft = null;
+  state.cameraFacingMode = "environment";
   state.cameraStatus = "requesting";
   render();
   await startCamera();
+}
+
+async function requestCameraStream(facingMode) {
+  const video = {
+    facingMode: { exact: facingMode },
+    width: { ideal: 1920 },
+    height: { ideal: 1080 }
+  };
+
+  try {
+    return await navigator.mediaDevices.getUserMedia({ video, audio: false });
+  } catch (error) {
+    if (!["NotFoundError", "OverconstrainedError"].includes(error?.name)) throw error;
+    return navigator.mediaDevices.getUserMedia({
+      video: { ...video, facingMode: { ideal: facingMode } },
+      audio: false
+    });
+  }
 }
 
 async function startCamera() {
@@ -82,15 +111,14 @@ async function startCamera() {
     return;
   }
 
+  const requestVersion = ++cameraRequestVersion;
   try {
-    cameraStream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } },
-      audio: false
-    });
-    if (state.modal !== "capture") {
-      stopCamera();
+    const requestedStream = await requestCameraStream(state.cameraFacingMode);
+    if (requestVersion !== cameraRequestVersion || state.modal !== "capture") {
+      requestedStream.getTracks().forEach((track) => track.stop());
       return;
     }
+    cameraStream = requestedStream;
     state.cameraStatus = "ready";
     render();
     const video = app.querySelector("#camera-preview");
@@ -99,14 +127,25 @@ async function startCamera() {
       await video.play().catch(() => {});
     }
   } catch {
+    if (requestVersion !== cameraRequestVersion || state.modal !== "capture") return;
     state.cameraStatus = "fallback";
     render();
   }
 }
 
 function stopCamera() {
+  cameraRequestVersion += 1;
   cameraStream?.getTracks().forEach((track) => track.stop());
   cameraStream = null;
+}
+
+async function flipCamera() {
+  if (state.cameraStatus === "requesting") return;
+  stopCamera();
+  state.cameraFacingMode = state.cameraFacingMode === "environment" ? "user" : "environment";
+  state.cameraStatus = "requesting";
+  render();
+  await startCamera();
 }
 
 async function capturePhoto() {
@@ -117,7 +156,12 @@ async function capturePhoto() {
     const canvas = document.createElement("canvas");
     canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
     canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
-    canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
+    const context = canvas.getContext("2d");
+    if (state.cameraFacingMode === "user") {
+      context.translate(canvas.width, 0);
+      context.scale(-1, 1);
+    }
+    context.drawImage(video, 0, 0, canvas.width, canvas.height);
     const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.92));
     if (blob) {
       stopCamera();
@@ -125,7 +169,7 @@ async function capturePhoto() {
       return;
     }
   }
-  app.querySelector("#camera-file-input")?.click();
+  app.querySelector("#camera-capture-input")?.click();
 }
 
 function closeModal(event) {
@@ -349,6 +393,6 @@ initialize();
 
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => {
-    navigator.serviceWorker.register("/sw.js?v=2").catch(() => {});
+    navigator.serviceWorker.register("/sw.js?v=3").catch(() => {});
   });
 }

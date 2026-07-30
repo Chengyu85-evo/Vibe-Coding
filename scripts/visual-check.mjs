@@ -22,7 +22,7 @@ const browser = await chromium.launch({
   args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream"]
 });
 
-const findings = { console: [], mobile: {}, wideMobile: {} };
+const findings = { console: [], mobile: {}, wideMobile: {}, cameraLayouts: [] };
 
 function watch(page, label) {
   page.on("console", (message) => {
@@ -51,10 +51,29 @@ try {
 
   await mobile.getByRole("button", { name: "记录一杯咖啡" }).click();
   await mobile.getByRole("dialog", { name: "记录新咖啡" }).waitFor();
+  await mobile.waitForFunction(() => {
+    const button = document.querySelector('[data-action="flip-camera"]');
+    return button && !button.disabled;
+  });
+  const galleryHasCaptureAttribute = await mobile
+    .locator("#camera-gallery-input")
+    .evaluate((input) => input.hasAttribute("capture"));
+  const rearCameraCaptureMode = await mobile
+    .locator("#camera-capture-input")
+    .getAttribute("capture");
+  await mobile.getByRole("button", { name: "切换到前置摄像头" }).click();
+  await mobile.waitForFunction(() => {
+    const button = document.querySelector('[data-action="flip-camera"]');
+    return button?.getAttribute("aria-label") === "切换到后置摄像头" && !button.disabled;
+  });
+  const frontCameraActive = await mobile.locator(".camera-stage").evaluate((stage) => ({
+    mirrored: stage.classList.contains("is-front"),
+    captureMode: document.querySelector("#camera-capture-input")?.getAttribute("capture")
+  }));
   await mobile.screenshot({ path: artifactPath("real-02-camera.png") });
 
   await mobile
-    .locator("#camera-file-input")
+    .locator("#camera-gallery-input")
     .setInputFiles(fileURLToPath(new URL("../public/icon-192.png", import.meta.url)));
   await mobile.getByRole("dialog", { name: "确认这一杯" }).waitFor({ timeout: 90000 });
   await mobile.screenshot({ path: artifactPath("real-03-record-review.png"), fullPage: true });
@@ -96,6 +115,9 @@ try {
     todayRecordVisible,
     reviewMannerVisible,
     outlineChanged: beforeOutline !== afterOutline,
+    galleryHasCaptureAttribute,
+    rearCameraCaptureMode,
+    frontCameraActive,
     layout
   };
   await context.close();
@@ -116,6 +138,47 @@ try {
   }));
   await wide.screenshot({ path: artifactPath("real-06-wide-empty.png"), fullPage: true });
   await wideContext.close();
+
+  for (const viewport of [
+    { width: 320, height: 568, scale: 2 },
+    { width: 393, height: 852, scale: 3 },
+    { width: 430, height: 932, scale: 3 },
+    { width: 440, height: 956, scale: 3 }
+  ]) {
+    const cameraContext = await browser.newContext({
+      viewport,
+      deviceScaleFactor: viewport.scale,
+      isMobile: true,
+      hasTouch: true
+    });
+    const cameraPage = await cameraContext.newPage();
+    watch(cameraPage, `camera-${viewport.width}`);
+    await cameraPage.goto(baseUrl, { waitUntil: "networkidle" });
+    await cameraPage.getByRole("button", { name: "记录一杯咖啡" }).click();
+    await cameraPage.getByRole("dialog", { name: "记录新咖啡" }).waitFor();
+    const cameraLayout = await cameraPage.evaluate(() => {
+      const screen = document.querySelector(".camera-screen").getBoundingClientRect();
+      const stage = document.querySelector(".camera-stage").getBoundingClientRect();
+      const actions = document.querySelector(".camera-actions").getBoundingClientRect();
+      return {
+        viewportWidth: window.innerWidth,
+        viewportHeight: window.innerHeight,
+        contentWidth: document.documentElement.scrollWidth,
+        screenLeft: Math.round(screen.left),
+        screenWidth: Math.round(screen.width),
+        screenHeight: Math.round(screen.height),
+        stageHeight: Math.round(stage.height),
+        actionsBottom: Math.round(actions.bottom),
+        galleryButton: Boolean(document.querySelector('[data-action="select-photo"]')),
+        flipButton: Boolean(document.querySelector('[data-action="flip-camera"]'))
+      };
+    });
+    findings.cameraLayouts.push({ ...viewport, ...cameraLayout });
+    if (viewport.width === 440) {
+      await cameraPage.screenshot({ path: artifactPath("real-07-iphone-17-pro-max-camera.png") });
+    }
+    await cameraContext.close();
+  }
 } finally {
   await browser.close();
   await server.close();
@@ -133,9 +196,24 @@ if (
   !findings.mobile.todayRecordVisible ||
   !findings.mobile.reviewMannerVisible ||
   !findings.mobile.outlineChanged ||
+  findings.mobile.galleryHasCaptureAttribute ||
+  findings.mobile.rearCameraCaptureMode !== "environment" ||
+  !findings.mobile.frontCameraActive.mirrored ||
+  findings.mobile.frontCameraActive.captureMode !== "user" ||
   findings.mobile.layout.content > findings.mobile.layout.viewport ||
   !findings.mobile.layout.bottomNavVisible ||
-  findings.wideMobile.content > findings.wideMobile.viewport
+  findings.wideMobile.content > findings.wideMobile.viewport ||
+  findings.cameraLayouts.some(
+    (layout) =>
+      layout.contentWidth > layout.viewportWidth ||
+      layout.screenLeft !== 0 ||
+      layout.screenWidth !== layout.viewportWidth ||
+      layout.screenHeight < layout.viewportHeight ||
+      layout.stageHeight < 250 ||
+      layout.actionsBottom > layout.viewportHeight ||
+      !layout.galleryButton ||
+      !layout.flipButton
+  )
 ) {
   process.exitCode = 1;
 }

@@ -14,9 +14,11 @@ const findings = { viewports: [], manifest: null, serviceWorker: null, offline: 
 
 try {
   for (const viewport of [
+    { width: 320, height: 568 },
     { width: 375, height: 812 },
     { width: 393, height: 852 },
-    { width: 430, height: 932 }
+    { width: 430, height: 932 },
+    { width: 440, height: 956 }
   ]) {
     const context = await browser.newContext({
       viewport,
@@ -46,7 +48,7 @@ try {
 
     if (viewport.width === 375) {
       findings.manifest = await page.evaluate(async () => {
-        const response = await fetch("/manifest.webmanifest?v=2");
+        const response = await fetch("/manifest.webmanifest?v=3");
         const manifest = await response.json();
         return {
           status: response.status,
@@ -97,7 +99,7 @@ const hasFakeRecords = findings.viewports.some((viewport) => viewport.fakeRecord
 const invalidManifest =
   findings.manifest?.status !== 200 ||
   findings.manifest?.display !== "standalone" ||
-  !findings.manifest?.startUrl.includes("v=2") ||
+  !findings.manifest?.startUrl.includes("v=3") ||
   findings.manifest?.icons.length < 2;
 
 if (
