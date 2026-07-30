@@ -359,9 +359,10 @@ async function processFile(file) {
     state.processingLabel = "正在识别咖啡主体…";
     render();
     const result = await removeBackground(file, {
-      model: "isnet_fp16",
+      model: "isnet_quint8",
       device: "cpu",
-      output: { format: "image/png", quality: 1 },
+      proxyToWorker: false,
+      output: { format: "image/png", quality: 1, type: "foreground" },
       progress: (_key, current, total) => {
         if (!total || state.modal !== "processing") return;
         state.processingProgress = Math.min(96, Math.max(2, (current / total) * 96));
@@ -374,7 +375,8 @@ async function processFile(file) {
     const cleanedForeground = await makeCleanForegroundWithReference(result, file);
     state.draft.image = cleanedForeground.image;
     state.draft.outlineMask = cleanedForeground.outlineMask;
-  } catch {
+  } catch (error) {
+    console.error("Coffee subject extraction failed", error);
     state.draft = null;
     state.modal = "capture";
     state.cameraStatus = "fallback";
@@ -538,6 +540,6 @@ initialize();
 
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => {
-    navigator.serviceWorker.register("/sw.js?v=9").catch(() => {});
+    navigator.serviceWorker.register("/sw.js?v=10").catch(() => {});
   });
 }

@@ -1,5 +1,5 @@
-const DEFAULT_ALPHA_THRESHOLD = 48;
-const DEFAULT_EDGE_EXPANSION = 2;
+const DEFAULT_ALPHA_THRESHOLD = 24;
+const DEFAULT_EDGE_EXPANSION = 3;
 
 function colorDistanceSquared(rgba, pixel, color) {
   const offset = pixel * 4;
@@ -53,7 +53,11 @@ export function clearBorderConnectedBackground(
   referenceRgba,
   width,
   height,
-  { colorDistance = 34, transparentThreshold = 12 } = {}
+  {
+    colorDistance = 30,
+    transparentThreshold = 8,
+    maxAlphaToClear = 32
+  } = {}
 ) {
   const pixelCount = width * height;
   const palette = collectBorderPalette(referenceRgba, width, height);
@@ -66,11 +70,39 @@ export function clearBorderConnectedBackground(
   let cleared = 0;
   const maxDistanceSquared = colorDistance * colorDistance;
 
-  for (let pixel = 0; pixel < pixelCount; pixel += 1) {
-    if (foregroundRgba[pixel * 4 + 3] > transparentThreshold) continue;
+  const canEnterBackground = (pixel) => {
+    const alpha = foregroundRgba[pixel * 4 + 3];
+    if (alpha <= transparentThreshold) return true;
+    return (
+      alpha <= maxAlphaToClear &&
+      palette.some(
+        (color) => colorDistanceSquared(referenceRgba, pixel, color) <= maxDistanceSquared
+      )
+    );
+  };
+
+  const enqueueBorderPixel = (pixel) => {
+    if (visited[pixel] || !canEnterBackground(pixel)) return;
     visited[pixel] = 1;
     queue[tail] = pixel;
     tail += 1;
+    const alphaOffset = pixel * 4 + 3;
+    if (foregroundRgba[alphaOffset] > transparentThreshold) {
+      foregroundRgba[alphaOffset - 3] = 0;
+      foregroundRgba[alphaOffset - 2] = 0;
+      foregroundRgba[alphaOffset - 1] = 0;
+      foregroundRgba[alphaOffset] = 0;
+      cleared += 1;
+    }
+  };
+
+  for (let x = 0; x < width; x += 1) {
+    enqueueBorderPixel(x);
+    enqueueBorderPixel((height - 1) * width + x);
+  }
+  for (let y = 1; y + 1 < height; y += 1) {
+    enqueueBorderPixel(y * width);
+    enqueueBorderPixel(y * width + width - 1);
   }
 
   while (head < tail) {
@@ -92,6 +124,7 @@ export function clearBorderConnectedBackground(
         const isTransparent = foregroundRgba[alphaOffset] <= transparentThreshold;
         const matchesBackground =
           !isTransparent &&
+          foregroundRgba[alphaOffset] <= maxAlphaToClear &&
           palette.some(
             (color) =>
               colorDistanceSquared(referenceRgba, neighbor, color) <= maxDistanceSquared
@@ -119,7 +152,12 @@ export function isolateLargestAlphaComponent(
   rgba,
   width,
   height,
-  { alphaThreshold = DEFAULT_ALPHA_THRESHOLD, edgeExpansion = DEFAULT_EDGE_EXPANSION } = {}
+  {
+    alphaThreshold = DEFAULT_ALPHA_THRESHOLD,
+    edgeExpansion = DEFAULT_EDGE_EXPANSION,
+    minNearbyComponentRatio = 0.0025,
+    nearbyPaddingRatio = 0.2
+  } = {}
 ) {
   const pixelCount = width * height;
   if (!pixelCount || rgba.length < pixelCount * 4) {
@@ -128,10 +166,8 @@ export function isolateLargestAlphaComponent(
 
   const labels = new Int32Array(pixelCount);
   const queue = new Int32Array(pixelCount);
+  const components = [];
   let nextLabel = 0;
-  let largestLabel = 0;
-  let largestPixelCount = 0;
-  let largestBounds = null;
 
   for (let start = 0; start < pixelCount; start += 1) {
     if (labels[start] || rgba[start * 4 + 3] < alphaThreshold) continue;
@@ -180,18 +216,50 @@ export function isolateLargestAlphaComponent(
       }
     }
 
-    if (componentPixels > largestPixelCount) {
-      largestLabel = nextLabel;
-      largestPixelCount = componentPixels;
-      largestBounds = { minX, minY, maxX, maxY };
+    components.push({
+      label: nextLabel,
+      pixelCount: componentPixels,
+      bounds: { minX, minY, maxX, maxY }
+    });
+  }
+
+  if (!components.length) return null;
+
+  components.sort((left, right) => right.pixelCount - left.pixelCount);
+  const primary = components[0];
+  const primaryWidth = primary.bounds.maxX - primary.bounds.minX + 1;
+  const primaryHeight = primary.bounds.maxY - primary.bounds.minY + 1;
+  const nearbyPadding = Math.max(
+    3,
+    Math.round(Math.max(primaryWidth, primaryHeight) * nearbyPaddingRatio)
+  );
+  const minimumNearbyPixels = Math.max(
+    2,
+    Math.ceil(primary.pixelCount * minNearbyComponentRatio)
+  );
+  const keptLabels = new Set([primary.label]);
+
+  for (const component of components.slice(1)) {
+    if (component.pixelCount < minimumNearbyPixels) continue;
+
+    const horizontalGap = Math.max(
+      0,
+      primary.bounds.minX - component.bounds.maxX - 1,
+      component.bounds.minX - primary.bounds.maxX - 1
+    );
+    const verticalGap = Math.max(
+      0,
+      primary.bounds.minY - component.bounds.maxY - 1,
+      component.bounds.minY - primary.bounds.maxY - 1
+    );
+    if (Math.hypot(horizontalGap, verticalGap) <= nearbyPadding) {
+      keptLabels.add(component.label);
     }
   }
 
-  if (!largestLabel || !largestBounds) return null;
-
   let keep = new Uint8Array(pixelCount);
   for (let pixel = 0; pixel < pixelCount; pixel += 1) {
-    keep[pixel] = labels[pixel] === largestLabel ? 1 : 0;
+    keep[pixel] = keptLabels.has(labels[pixel]) ? 1 : 0;
   }
 
   for (let pass = 0; pass < edgeExpansion; pass += 1) {
@@ -219,6 +287,7 @@ export function isolateLargestAlphaComponent(
   let minY = height;
   let maxX = -1;
   let maxY = -1;
+  let retainedPixelCount = 0;
   for (let pixel = 0; pixel < pixelCount; pixel += 1) {
     if (!keep[pixel]) {
       const offset = pixel * 4;
@@ -228,6 +297,7 @@ export function isolateLargestAlphaComponent(
       rgba[offset + 3] = 0;
       continue;
     }
+    retainedPixelCount += 1;
     const x = pixel % width;
     const y = Math.floor(pixel / width);
     minX = Math.min(minX, x);
@@ -238,9 +308,23 @@ export function isolateLargestAlphaComponent(
 
   return {
     bounds: { minX, minY, maxX, maxY },
-    componentPixelCount: largestPixelCount,
-    retainedRatio: largestPixelCount / pixelCount
+    componentPixelCount: primary.pixelCount,
+    retainedPixelCount,
+    keptComponentCount: keptLabels.size,
+    retainedRatio: retainedPixelCount / pixelCount
   };
+}
+
+export function isUsableForegroundSelection(
+  selection,
+  { minRatio = 0.001, maxRatio = 0.995 } = {}
+) {
+  return Boolean(
+    selection &&
+      selection.bounds &&
+      selection.retainedRatio >= minRatio &&
+      selection.retainedRatio <= maxRatio
+  );
 }
 
 function chamferDistance(mask, width, height, distanceToForeground) {
@@ -414,6 +498,7 @@ export async function makeCleanForegroundWithReference(
   context.drawImage(image, 0, 0, canvas.width, canvas.height);
 
   const pixels = context.getImageData(0, 0, canvas.width, canvas.height);
+  const modelPixels = pixels.data.slice();
   if (referenceImage) {
     const referenceCanvas = document.createElement("canvas");
     referenceCanvas.width = canvas.width;
@@ -430,8 +515,12 @@ export async function makeCleanForegroundWithReference(
       canvas.height
     );
   }
-  const selection = isolateLargestAlphaComponent(pixels.data, canvas.width, canvas.height);
-  if (!selection || selection.retainedRatio < 0.005 || selection.retainedRatio > 0.85) {
+  let selection = isolateLargestAlphaComponent(pixels.data, canvas.width, canvas.height);
+  if (!isUsableForegroundSelection(selection)) {
+    pixels.data.set(modelPixels);
+    selection = isolateLargestAlphaComponent(pixels.data, canvas.width, canvas.height);
+  }
+  if (!isUsableForegroundSelection(selection)) {
     throw new Error("No complete foreground subject found");
   }
   const subjectMaxEdge = Math.max(

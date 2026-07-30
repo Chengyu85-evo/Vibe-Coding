@@ -1,11 +1,11 @@
-const CACHE_NAME = "bean-day-coffee-v9";
+const CACHE_NAME = "bean-day-coffee-v10";
 const APP_SHELL = [
   "/",
   "/index.html",
-  "/manifest.webmanifest?v=9",
-  "/icon-192.png?v=9",
-  "/icon-512.png?v=9",
-  "/apple-touch-icon.png?v=9",
+  "/manifest.webmanifest?v=10",
+  "/icon-192.png?v=10",
+  "/icon-512.png?v=10",
+  "/apple-touch-icon.png?v=10",
   "/og.png"
 ];
 

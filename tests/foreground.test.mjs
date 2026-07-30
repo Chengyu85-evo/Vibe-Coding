@@ -5,7 +5,8 @@ import {
   collectBorderPalette,
   createClosedContourMask,
   fillEnclosedMaskHoles,
-  isolateLargestAlphaComponent
+  isolateLargestAlphaComponent,
+  isUsableForegroundSelection
 } from "../src/foreground.js";
 
 function imageData(width, height, opaquePixels, softPixels = []) {
@@ -92,7 +93,7 @@ test("border palette identifies the background around a centered subject", () =>
   });
 });
 
-test("background-color flood removes attached edge residue without erasing inner details", () => {
+test("background-color flood removes only low-confidence residue attached to the outer edge", () => {
   const width = 7;
   const height = 7;
   const reference = new Uint8ClampedArray(width * height * 4);
@@ -121,6 +122,7 @@ test("background-color flood removes attached edge residue without erasing inner
   ]) {
     const pixel = y * width + x;
     foreground.set(reference.slice(pixel * 4, pixel * 4 + 4), pixel * 4);
+    foreground[pixel * 4 + 3] = 28;
   }
 
   const innerDetail = 3 * width + 3;
@@ -135,6 +137,92 @@ test("background-color flood removes attached edge residue without erasing inner
   assert.equal(foreground[(3 * width + 0) * 4 + 3], 0);
   assert.equal(foreground[(3 * width + 1) * 4 + 3], 0);
   assert.equal(foreground[innerDetail * 4 + 3], 255);
+});
+
+test("background cleanup does not start inside transparent gaps in the subject", () => {
+  const width = 7;
+  const height = 7;
+  const reference = new Uint8ClampedArray(width * height * 4);
+  const foreground = new Uint8ClampedArray(width * height * 4);
+
+  for (let pixel = 0; pixel < width * height; pixel += 1) {
+    reference[pixel * 4] = 235;
+    reference[pixel * 4 + 1] = 220;
+    reference[pixel * 4 + 2] = 190;
+    reference[pixel * 4 + 3] = 255;
+  }
+
+  for (let y = 1; y <= 5; y += 1) {
+    for (let x = 1; x <= 5; x += 1) {
+      const pixel = y * width + x;
+      foreground[pixel * 4] = 110;
+      foreground[pixel * 4 + 1] = 62;
+      foreground[pixel * 4 + 2] = 38;
+      foreground[pixel * 4 + 3] = 255;
+    }
+  }
+
+  const enclosedGap = 3 * width + 3;
+  foreground[enclosedGap * 4 + 3] = 0;
+  const softCupEdge = 3 * width + 2;
+  foreground.set(reference.slice(softCupEdge * 4, softCupEdge * 4 + 4), softCupEdge * 4);
+  foreground[softCupEdge * 4 + 3] = 28;
+
+  clearBorderConnectedBackground(foreground, reference, width, height);
+
+  assert.equal(foreground[softCupEdge * 4 + 3], 28);
+});
+
+test("foreground cleanup keeps nearby detached cup parts and removes remote clutter", () => {
+  const rgba = imageData(16, 14, [
+    [5, 5], [6, 5], [7, 5], [8, 5],
+    [5, 6], [6, 6], [7, 6], [8, 6],
+    [5, 7], [6, 7], [7, 7], [8, 7],
+    [5, 8], [6, 8], [7, 8], [8, 8],
+    [10, 6], [10, 7],
+    [6, 2], [6, 3],
+    [15, 13], [14, 13]
+  ]);
+
+  const result = isolateLargestAlphaComponent(rgba, 16, 14, {
+    edgeExpansion: 0,
+    nearbyPaddingRatio: 0.75
+  });
+
+  assert.equal(result.keptComponentCount, 3);
+  assert.deepEqual(result.bounds, { minX: 5, minY: 2, maxX: 10, maxY: 8 });
+  assert.equal(rgba[(6 * 16 + 10) * 4 + 3], 255);
+  assert.equal(rgba[(2 * 16 + 6) * 4 + 3], 255);
+  assert.equal(rgba[(13 * 16 + 15) * 4 + 3], 0);
+});
+
+test("foreground cleanup accepts a softly segmented but clear subject", () => {
+  const rgba = new Uint8ClampedArray(6 * 6 * 4);
+  for (let y = 2; y <= 4; y += 1) {
+    for (let x = 2; x <= 4; x += 1) rgba[(y * 6 + x) * 4 + 3] = 32;
+  }
+
+  const result = isolateLargestAlphaComponent(rgba, 6, 6, { edgeExpansion: 0 });
+
+  assert.ok(result);
+  assert.deepEqual(result.bounds, { minX: 2, minY: 2, maxX: 4, maxY: 4 });
+});
+
+test("close-up subjects can fill most of the photo without being rejected", () => {
+  assert.equal(
+    isUsableForegroundSelection({
+      bounds: { minX: 0, minY: 0, maxX: 99, maxY: 89 },
+      retainedRatio: 0.9
+    }),
+    true
+  );
+  assert.equal(
+    isUsableForegroundSelection({
+      bounds: { minX: 0, minY: 0, maxX: 99, maxY: 99 },
+      retainedRatio: 1
+    }),
+    false
+  );
 });
 
 test("closed silhouette fills internal transparency before tracing its outer edge", () => {
