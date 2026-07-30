@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { calculateCaptureSize, calculateCoverCrop } from "../src/camera.js";
 import { renderApp } from "../src/ui.js";
 
 function captureMarkup(cameraFacingMode = "environment", cameraStatus = "ready") {
@@ -42,5 +43,35 @@ test("camera switch is disabled while a new stream is being requested", () => {
   const markup = captureMarkup("user", "requesting");
 
   assert.match(markup, /data-action="flip-camera"[^>]+disabled/);
+  assert.match(markup, /data-action="capture-photo"[^>]+disabled/);
   assert.match(markup, /正在切换到前置摄像头/);
+});
+
+test("native camera fallback keeps the shutter available", () => {
+  const markup = captureMarkup("environment", "fallback");
+
+  assert.doesNotMatch(markup, /data-action="capture-photo"[^>]+disabled/);
+});
+
+test("camera capture uses the same centered cover crop as the visible preview", () => {
+  const landscape = calculateCoverCrop(1920, 1080, 393, 610);
+  const portrait = calculateCoverCrop(1080, 1920, 393, 610);
+
+  assert.equal(landscape.y, 0);
+  assert.equal(landscape.height, 1080);
+  assert.ok(Math.abs(landscape.x - 612.098) < 0.001);
+  assert.ok(Math.abs(landscape.width / landscape.height - 393 / 610) < 0.000001);
+
+  assert.equal(portrait.x, 0);
+  assert.equal(portrait.width, 1080);
+  assert.ok(Math.abs(portrait.y - 121.832) < 0.001);
+  assert.ok(Math.abs(portrait.width / portrait.height - 393 / 610) < 0.000001);
+});
+
+test("camera capture keeps the preview ratio while limiting output size", () => {
+  const crop = calculateCoverCrop(4032, 3024, 430, 690);
+  const output = calculateCaptureSize(crop.width, crop.height, 1800);
+
+  assert.equal(Math.max(output.width, output.height), 1800);
+  assert.ok(Math.abs(output.width / output.height - 430 / 690) < 0.002);
 });

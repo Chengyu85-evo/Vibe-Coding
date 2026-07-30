@@ -48,7 +48,7 @@ try {
 
     if (viewport.width === 375) {
       findings.manifest = await page.evaluate(async () => {
-        const response = await fetch("/manifest.webmanifest?v=8");
+        const response = await fetch("/manifest.webmanifest?v=9");
         const manifest = await response.json();
         return {
           status: response.status,
@@ -99,7 +99,7 @@ const hasFakeRecords = findings.viewports.some((viewport) => viewport.fakeRecord
 const invalidManifest =
   findings.manifest?.status !== 200 ||
   findings.manifest?.display !== "standalone" ||
-  !findings.manifest?.startUrl.includes("v=8") ||
+  !findings.manifest?.startUrl.includes("v=9") ||
   findings.manifest?.icons.length < 2;
 
 if (

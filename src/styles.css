@@ -419,22 +419,13 @@ svg {
   height: 60px;
   flex: 0 0 auto;
   place-items: center;
-  overflow: visible;
+  overflow: hidden;
   border-radius: 17px;
 }
 
-.record-photo img {
+.record-photo .sticker-media {
   width: 55px;
   height: 55px;
-  object-fit: contain;
-}
-
-.record-photo.has-sticker-contour img,
-.record-photo .sticker-contour {
-  position: absolute;
-  inset: 2.5px;
-  width: auto;
-  height: auto;
 }
 
 .record-main {
@@ -1102,6 +1093,11 @@ svg {
   transform: scale(0.91);
 }
 
+.shutter:disabled {
+  cursor: wait;
+  opacity: 0.45;
+}
+
 #camera-gallery-input,
 #camera-capture-input {
   position: absolute;
@@ -1243,11 +1239,24 @@ svg {
   place-items: center;
 }
 
-.cutout-subject img {
+.sticker-media {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+.sticker-media > img,
+.sticker-media > .sticker-contour {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
+}
+
+.sticker-media > img {
   object-fit: contain;
 }
 
@@ -1267,7 +1276,7 @@ svg {
   mask-size: contain;
 }
 
-.has-sticker-contour img {
+.has-sticker-contour .sticker-media > img {
   z-index: 2;
   filter: none;
 }
@@ -1293,10 +1302,10 @@ svg {
   --sticker-outline: #fffdf7;
 }
 
-.outline-cream-purple:not(.has-sticker-contour) img,
-.outline-yellow-pop:not(.has-sticker-contour) img,
-.outline-double-brown:not(.has-sticker-contour) img,
-.outline-clean:not(.has-sticker-contour) img {
+.outline-cream-purple:not(.has-sticker-contour) .sticker-media > img,
+.outline-yellow-pop:not(.has-sticker-contour) .sticker-media > img,
+.outline-double-brown:not(.has-sticker-contour) .sticker-media > img,
+.outline-clean:not(.has-sticker-contour) .sticker-media > img {
   filter:
     drop-shadow(3px 0 0 var(--sticker-outline))
     drop-shadow(-3px 0 0 var(--sticker-outline))
@@ -1538,18 +1547,9 @@ svg {
   border-radius: 25px;
 }
 
-.detail-visual img {
+.detail-visual .sticker-media {
   width: 79%;
   height: 86%;
-  object-fit: contain;
-}
-
-.detail-visual.has-sticker-contour img,
-.detail-visual .sticker-contour {
-  position: absolute;
-  inset: 7% 10.5%;
-  width: auto;
-  height: auto;
 }
 
 .detail-slide > small {

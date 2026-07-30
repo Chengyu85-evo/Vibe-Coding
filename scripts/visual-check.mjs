@@ -110,6 +110,9 @@ try {
     .locator("#camera-gallery-input")
     .setInputFiles(fileURLToPath(new URL("../public/icon-192.png", import.meta.url)));
   await mobile.getByRole("dialog", { name: /正在准备照片|正在识别咖啡主体/ }).waitFor();
+  await mobile.waitForFunction(
+    () => document.querySelector(".processing-photo img")?.naturalWidth > 0
+  );
   const processingImageFit = await mobile.evaluate(() => {
     let frame = document.querySelector(".processing-photo");
     let isStyleProbe = false;
@@ -123,6 +126,7 @@ try {
     const image = frame.querySelector("img");
     const result = {
       objectFit: getComputedStyle(image).objectFit,
+      loaded: image.naturalWidth > 0,
       fillsFrame:
         Math.round(image.getBoundingClientRect().width) === frame.clientWidth &&
         Math.round(image.getBoundingClientRect().height) === frame.clientHeight
@@ -204,6 +208,37 @@ try {
   await mobile.reload({ waitUntil: "networkidle" });
   const persistedCount = await mobile.locator(".month-count strong").innerText();
   const todayRecordVisible = await mobile.getByRole("button", { name: /拿铁/ }).count();
+  const homepageStickerGeometry = await mobile.evaluate(() => {
+    const photo = document.querySelector(".record-photo")?.getBoundingClientRect();
+    const media = document.querySelector(".record-photo .sticker-media")?.getBoundingClientRect();
+    const image = document.querySelector(".record-photo .sticker-media > img")?.getBoundingClientRect();
+    const contour = document
+      .querySelector(".record-photo .sticker-contour")
+      ?.getBoundingClientRect();
+    return {
+      contained: Boolean(
+        photo &&
+          media &&
+          image &&
+          media.left >= photo.left &&
+          media.top >= photo.top &&
+          media.right <= photo.right &&
+          media.bottom <= photo.bottom &&
+          image.left >= photo.left &&
+          image.top >= photo.top &&
+          image.right <= photo.right &&
+          image.bottom <= photo.bottom
+      ),
+      aligned: Boolean(
+        image &&
+          contour &&
+          Math.abs(image.left - contour.left) < 0.5 &&
+          Math.abs(image.top - contour.top) < 0.5 &&
+          Math.abs(image.width - contour.width) < 0.5 &&
+          Math.abs(image.height - contour.height) < 0.5
+      )
+    };
+  });
   await mobile.screenshot({ path: artifactPath("real-04-saved-calendar.png"), fullPage: true });
 
   await mobile.evaluate(
@@ -254,6 +289,10 @@ try {
   const detailState = await mobile.evaluate(() => {
     const carousel = document.querySelector(".detail-carousel");
     carousel.scrollTo({ left: carousel.clientWidth, behavior: "instant" });
+    const visual = document.querySelector(".detail-visual")?.getBoundingClientRect();
+    const media = document.querySelector(".detail-visual .sticker-media")?.getBoundingClientRect();
+    const image = document.querySelector(".detail-visual .sticker-media > img")?.getBoundingClientRect();
+    const contour = document.querySelector(".detail-visual .sticker-contour")?.getBoundingClientRect();
     return {
       slideCount: document.querySelectorAll(".detail-slide").length,
       handleCount: document.querySelectorAll(".sheet-handle").length,
@@ -265,7 +304,28 @@ try {
         return button.left > sheet.left + sheet.width / 2 && sheet.bottom - button.bottom < 70;
       })(),
       canScrollHorizontally: carousel.scrollWidth > carousel.clientWidth,
-      scrolled: carousel.scrollLeft > 0
+      scrolled: carousel.scrollLeft > 0,
+      stickerContained: Boolean(
+        visual &&
+          media &&
+          image &&
+          media.left >= visual.left &&
+          media.top >= visual.top &&
+          media.right <= visual.right &&
+          media.bottom <= visual.bottom &&
+          image.left >= visual.left &&
+          image.top >= visual.top &&
+          image.right <= visual.right &&
+          image.bottom <= visual.bottom
+      ),
+      stickerAligned: Boolean(
+        image &&
+          contour &&
+          Math.abs(image.left - contour.left) < 0.5 &&
+          Math.abs(image.top - contour.top) < 0.5 &&
+          Math.abs(image.width - contour.width) < 0.5 &&
+          Math.abs(image.height - contour.height) < 0.5
+      )
     };
   });
   await mobile.waitForFunction(() =>
@@ -311,6 +371,7 @@ try {
     finalCount,
     persistedCount,
     todayRecordVisible,
+    homepageStickerGeometry,
     reviewMannerVisible,
     processingImageFit,
     cutoutGeometry,
@@ -364,6 +425,9 @@ try {
     await cameraPage.goto(baseUrl, { waitUntil: "networkidle" });
     await cameraPage.getByRole("button", { name: "记录一杯咖啡" }).click();
     await cameraPage.getByRole("dialog", { name: "记录新咖啡" }).waitFor();
+    await cameraPage.waitForFunction(
+      () => !document.querySelector('[data-action="capture-photo"]')?.disabled
+    );
     const cameraLayout = await cameraPage.evaluate(() => {
       const screen = document.querySelector(".camera-screen").getBoundingClientRect();
       const stage = document.querySelector(".camera-stage").getBoundingClientRect();
@@ -378,7 +442,8 @@ try {
         stageHeight: Math.round(stage.height),
         actionsBottom: Math.round(actions.bottom),
         galleryButton: Boolean(document.querySelector('[data-action="select-photo"]')),
-        flipButton: Boolean(document.querySelector('[data-action="flip-camera"]'))
+        flipButton: Boolean(document.querySelector('[data-action="flip-camera"]')),
+        shutterReady: !document.querySelector('[data-action="capture-photo"]')?.disabled
       };
     });
     findings.cameraLayouts.push({ ...viewport, ...cameraLayout });
@@ -477,9 +542,12 @@ if (
   findings.mobile.finalCount !== "1" ||
   findings.mobile.persistedCount !== "1" ||
   !findings.mobile.todayRecordVisible ||
+  !findings.mobile.homepageStickerGeometry.contained ||
+  !findings.mobile.homepageStickerGeometry.aligned ||
   !findings.mobile.reviewMannerVisible ||
   !findings.mobile.cutoutGeometry.contained ||
   findings.mobile.processingImageFit.objectFit !== "cover" ||
+  !findings.mobile.processingImageFit.loaded ||
   !findings.mobile.processingImageFit.fillsFrame ||
   findings.mobile.multiRecordState.badgeText !== "2" ||
   !findings.mobile.multiRecordState.badgeInUpperRight ||
@@ -490,6 +558,8 @@ if (
   !findings.mobile.detailState.deleteInBottomRight ||
   !findings.mobile.detailState.canScrollHorizontally ||
   !findings.mobile.detailState.scrolled ||
+  !findings.mobile.detailState.stickerContained ||
+  !findings.mobile.detailState.stickerAligned ||
   findings.mobile.deleteState.remainingCount !== "1" ||
   findings.mobile.deleteState.remainingSlides !== 1 ||
   findings.mobile.deleteState.persistedAfterReload !== "1" ||
@@ -517,7 +587,8 @@ if (
       layout.stageHeight < 250 ||
       layout.actionsBottom > layout.viewportHeight ||
       !layout.galleryButton ||
-      !layout.flipButton
+      !layout.flipButton ||
+      !layout.shutterReady
   ) ||
   findings.detailLayouts.some(
     (layout) =>

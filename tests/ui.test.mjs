@@ -83,7 +83,25 @@ test("record detail removes the drag handle and exposes horizontal slides", () =
   assert.match(markup, /data-action="start-record-date"[\s\S]*data-record-date="2026-07-30"/);
   assert.match(markup, /data-action="delete-record"[\s\S]*data-delete-record-id="record-1"/);
   assert.equal((markup.match(/class="sticker-contour"/g) || []).length, 4);
+  assert.equal((markup.match(/class="sticker-media"/g) || []).length, 4);
   assert.doesNotMatch(markup, /detail-decoration/);
+});
+
+test("saved photos stay inside dedicated sticker media boxes on the homepage", async () => {
+  const markup = renderCalendar([makeRecord()]);
+  const styles = await readFile(new URL("../src/styles.css", import.meta.url), "utf8");
+  const recordStyles = styles.slice(
+    styles.indexOf(".record-photo"),
+    styles.indexOf(".record-main")
+  );
+
+  assert.match(
+    markup,
+    /class="record-photo[\s\S]*class="sticker-media"[\s\S]*class="sticker-contour"/
+  );
+  assert.match(recordStyles, /\.record-photo[\s\S]*overflow: hidden/);
+  assert.match(recordStyles, /\.record-photo \.sticker-media[\s\S]*width: 55px/);
+  assert.match(recordStyles, /\.record-photo \.sticker-media[\s\S]*height: 55px/);
 });
 
 test("backfill review keeps the selected calendar date visible", () => {
@@ -124,7 +142,10 @@ test("new sticker outlines use a solid closed mask instead of image shadows", as
   assert.match(outlineStyles, /--sticker-outline: #9568df/);
   assert.match(outlineStyles, /\.sticker-contour[\s\S]*background: var\(--sticker-outline\)/);
   assert.match(outlineStyles, /mask-image: var\(--sticker-mask\)/);
-  assert.match(outlineStyles, /\.has-sticker-contour img[\s\S]*filter: none/);
+  assert.match(
+    outlineStyles,
+    /\.has-sticker-contour \.sticker-media > img[\s\S]*filter: none/
+  );
 });
 
 test("review stage keeps the entire cutout inside a bounded safe area", async () => {
@@ -137,6 +158,7 @@ test("review stage keeps the entire cutout inside a bounded safe area", async ()
   assert.match(reviewStyles, /\.cutout-card[\s\S]*height: 326px/);
   assert.match(reviewStyles, /\.cutout-subject[\s\S]*position: absolute/);
   assert.match(reviewStyles, /inset: 56px 10% 24px/);
-  assert.match(reviewStyles, /\.cutout-subject img[\s\S]*position: absolute/);
-  assert.match(reviewStyles, /\.cutout-subject img[\s\S]*object-fit: contain/);
+  assert.match(reviewStyles, /\.sticker-media[\s\S]*position: relative/);
+  assert.match(reviewStyles, /\.sticker-media > img[\s\S]*position: absolute/);
+  assert.match(reviewStyles, /\.sticker-media > img[\s\S]*object-fit: contain/);
 });

@@ -6,6 +6,7 @@ import {
   suggestTags,
   toDateKey
 } from "./calendar.js";
+import { calculateCaptureSize, calculateCoverCrop } from "./camera.js";
 import { makeCleanForegroundWithReference } from "./foreground.js";
 import { deletePersistedRecord, loadRecords, persistRecord } from "./records.js";
 import { OUTLINE_STYLES, renderApp } from "./ui.js";
@@ -145,18 +146,72 @@ async function startCamera() {
       return;
     }
     cameraStream = requestedStream;
-    state.cameraStatus = "ready";
-    render();
     const video = app.querySelector("#camera-preview");
-    if (video) {
-      video.srcObject = cameraStream;
-      await video.play().catch(() => {});
-    }
+    if (!video) throw new Error("Camera preview is unavailable");
+    video.srcObject = cameraStream;
+    await waitForVideoFrame(video);
+    if (requestVersion !== cameraRequestVersion || state.modal !== "capture") return;
+
+    state.cameraStatus = "ready";
+    app.querySelector(".camera-stage")?.classList.add("is-live");
+    app.querySelector('[data-action="capture-photo"]')?.removeAttribute("disabled");
+    app.querySelector('[data-action="flip-camera"]')?.removeAttribute("disabled");
   } catch {
     if (requestVersion !== cameraRequestVersion || state.modal !== "capture") return;
+    stopCamera();
     state.cameraStatus = "fallback";
     render();
   }
+}
+
+function waitForVideoFrame(video, timeoutMs = 3500) {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let frameCallbackId = null;
+
+    const cleanup = () => {
+      video.removeEventListener("loadeddata", requestFrame);
+      video.removeEventListener("playing", requestFrame);
+      window.clearTimeout(timeoutId);
+      if (frameCallbackId !== null && video.cancelVideoFrameCallback) {
+        video.cancelVideoFrameCallback(frameCallbackId);
+      }
+    };
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      if (video.videoWidth > 0 && video.videoHeight > 0 && video.readyState >= 2) {
+        resolve();
+      } else {
+        reject(new Error("Camera did not provide a usable frame"));
+      }
+    };
+    const requestFrame = () => {
+      if (settled || video.readyState < 2 || !video.videoWidth) return;
+      if (typeof video.requestVideoFrameCallback === "function") {
+        frameCallbackId = video.requestVideoFrameCallback(finish);
+      } else {
+        window.requestAnimationFrame(() => window.requestAnimationFrame(finish));
+      }
+    };
+    const timeoutId = window.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error("Camera frame timed out"));
+    }, timeoutMs);
+
+    video.addEventListener("loadeddata", requestFrame);
+    video.addEventListener("playing", requestFrame);
+    video.play().then(requestFrame).catch((error) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(error);
+    });
+    requestFrame();
+  });
 }
 
 function stopCamera() {
@@ -176,18 +231,34 @@ async function flipCamera() {
 
 async function capturePhoto() {
   const video = app.querySelector("#camera-preview");
-  if (cameraStream && video?.videoWidth) {
-    const maxEdge = 1800;
-    const scale = Math.min(1, maxEdge / Math.max(video.videoWidth, video.videoHeight));
+  const stage = app.querySelector(".camera-stage");
+  if (cameraStream && state.cameraStatus === "ready" && video?.videoWidth && stage) {
+    const crop = calculateCoverCrop(
+      video.videoWidth,
+      video.videoHeight,
+      stage.clientWidth,
+      stage.clientHeight
+    );
+    const captureSize = calculateCaptureSize(crop.width, crop.height);
     const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
-    canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+    canvas.width = captureSize.width;
+    canvas.height = captureSize.height;
     const context = canvas.getContext("2d");
     if (state.cameraFacingMode === "user") {
       context.translate(canvas.width, 0);
       context.scale(-1, 1);
     }
-    context.drawImage(video, 0, 0, canvas.width, canvas.height);
+    context.drawImage(
+      video,
+      crop.x,
+      crop.y,
+      crop.width,
+      crop.height,
+      0,
+      0,
+      canvas.width,
+      canvas.height
+    );
     const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.92));
     if (blob) {
       stopCamera();
@@ -281,6 +352,7 @@ async function processFile(file) {
   state.processingProgress = 0;
   state.processingLabel = "正在准备照片…";
   render();
+  await waitForProcessingPreview();
 
   try {
     const { removeBackground } = await import("@imgly/background-removal");
@@ -319,6 +391,24 @@ async function processFile(file) {
   state.processingProgress = 100;
   state.modal = "review";
   render();
+}
+
+async function waitForProcessingPreview() {
+  const preview = app.querySelector(".processing-photo img");
+  if (!preview) return;
+
+  try {
+    await Promise.race([
+      preview.decode(),
+      new Promise((resolve) => window.setTimeout(resolve, 1600))
+    ]);
+  } catch {
+    // Image processing below will surface a useful retry state if the source is invalid.
+  }
+
+  await new Promise((resolve) => {
+    window.requestAnimationFrame(() => window.requestAnimationFrame(resolve));
+  });
 }
 
 function selectTag(button) {
@@ -448,6 +538,6 @@ initialize();
 
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => {
-    navigator.serviceWorker.register("/sw.js?v=8").catch(() => {});
+    navigator.serviceWorker.register("/sw.js?v=9").catch(() => {});
   });
 }

@@ -28,16 +28,18 @@ function escapeHtml(value = "") {
 
 function renderStickerMedia(image, outlineMask, alt) {
   return `
-    ${
-      outlineMask
-        ? `<span
-            class="sticker-contour"
-            aria-hidden="true"
-            style="--sticker-mask: url('${escapeHtml(outlineMask)}')"
-          ></span>`
-        : ""
-    }
-    <img src="${escapeHtml(image)}" alt="${escapeHtml(alt)}" />
+    <span class="sticker-media">
+      ${
+        outlineMask
+          ? `<span
+              class="sticker-contour"
+              aria-hidden="true"
+              style="--sticker-mask: url('${escapeHtml(outlineMask)}')"
+            ></span>`
+          : ""
+      }
+      <img src="${escapeHtml(image)}" alt="${escapeHtml(alt)}" />
+    </span>
   `;
 }
 
@@ -338,7 +340,13 @@ function renderCapture(cameraStatus, cameraFacingMode, recordDate) {
         <button class="camera-tool" data-action="select-photo" type="button" aria-label="从相册选择照片">
           <span>${icon("gallery", 25)}</span><small>相册</small>
         </button>
-        <button class="shutter" data-action="capture-photo" type="button" aria-label="拍照"><span></span></button>
+        <button
+          class="shutter"
+          data-action="capture-photo"
+          type="button"
+          aria-label="拍照"
+          ${isRequesting ? "disabled" : ""}
+        ><span></span></button>
         <button
           class="camera-tool"
           data-action="flip-camera"
